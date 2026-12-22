@@ -25,10 +25,12 @@ path=root/'hosp/labevents.csv/labevents.csv'
 if not path.is_file(): path=root/'hosp/labevents.csv.gz'
 c.fetchall();c.read_csv(str(path),all_varchar=True).create_view('labs')
 q("""create temp table scr as select b.stay_id,lm,t,v from (select subject_id::bigint id,charttime::timestamp t,try_cast(valuenum as double) v from labs where itemid in ('50912','52546') and lower(valueuom)='mg/dl') l join b on id=b.subject_id where v between 0.05 and 30 and t between lm-interval 48 hour and least(outtime,lm+interval 24 hour)""")
-print('paired, early rise, later rise without observed early rise or early KRT, paired eligible',q("""
-with s as (select *,min(v) over(partition by stay_id order by t range between interval 48 hour preceding and interval 1 microsecond preceding) ref from scr),
+q("""
+create temp table flags as with s as (select *,min(v) over(partition by stay_id order by t range between interval 48 hour preceding and interval 1 microsecond preceding) ref from scr),
 a as (select stay_id, bool_or(t<=lm) pre,bool_or(t>lm) post, bool_or(t<=lm and (v>=ref+0.29999999 or v>=ref*1.5)) early, bool_or(t>lm and (v>=ref+0.29999999 or v>=ref*1.5)) late from s group by stay_id)
-select prior_hf,countif(pre and post),countif(early),countif(pre and post and not coalesce(early,false) and late and (kt is null or kt>lm)),countif(pre and post and not coalesce(early,false) and (kt is null or kt>lm)) from a join b using(stay_id) left join k using(stay_id) group by prior_hf order by prior_hf""").fetchall())
+select stay_id,pre and post and not coalesce(early,false) and (kt is null or kt>lm) eligible,late from a join b using(stay_id) left join k using(stay_id)""")
+print('eligible, rises',q('select count(*),sum(late) from flags where eligible').fetchall(),flush=True)
+
 
 
 # Optional ECG index. Patient and timestamp overlap only, not waveform QC.
@@ -43,3 +45,14 @@ if len(sys.argv)>2:
         where outtime>cutoff and dischtime>cutoff and (deathtime is null or deathtime>cutoff) group by 1,2)
         select prior_hf,count(*),countif(k>0),countif(k>1) from n group by 1 order by 1""",[hours]).fetchall())
 
+
+    print('index',q('select count(*),count(distinct subject_id),countif(et is null) from e').fetchall(),flush=True)
+    if len(sys.argv)>3:
+        c.read_csv(sys.argv[3],all_varchar=True).create_view('mm')
+        q("""create temp table m as select study_id,subject_id::bigint subject_id,ecg_time::timestamp et,try_cast(rr_interval as double)>0 and try_cast(qrs_end as double)>try_cast(qrs_onset as double) and try_cast(qrs_onset as double)>=0 ok from mm""")
+        print('measurements',q('select count(*),count(distinct study_id) from m').fetchall())
+        print('ID joins, patient conflicts, clock conflicts',q('select count(*),countif(e.subject_id<>m.subject_id),countif(e.et<>m.et) from e join m using(study_id)').fetchall())
+        print('index only, measurement only',q('select countif(m.study_id is null),countif(e.study_id is null) from e full join m using(subject_id,study_id,et)').fetchall())
+        print('prior,patients,matched,multi,records,has_measure,eligible,rises,eligible_measure,rises_measure,aligned,eligible_aligned,rises_aligned',q("""
+        with n as (select b.stay_id,prior_hf,count(e.study_id) num,bool_or(ok) meas,count(m.study_id)>0 aligned from b left join e on b.subject_id=e.subject_id and e.et between intime and lm left join m on e.study_id=m.study_id and e.subject_id=m.subject_id and e.et=m.et group by 1,2)
+        select prior_hf,count(*),countif(num>0),countif(num>1),sum(num),countif(meas),countif(num>0 and eligible),countif(num>0 and eligible and late),countif(meas and eligible),countif(meas and eligible and late),countif(aligned),countif(aligned and eligible),countif(aligned and eligible and late) from n left join flags using(stay_id) group by 1""").fetchall())
