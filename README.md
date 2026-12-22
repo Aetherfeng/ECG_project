@@ -8,3 +8,11 @@ Run python smoke.py ECGFOUNDER_DIR CHECKPOINT [cpu|cuda] with trusted official 1
 
 For P0 metadata QC use python screen.py MIMIC_ROOT record_list.csv machine_measurements.csv
 The last two columns of each window summary count patients with at least one and at least two ECGs. Denominators change with ICU survival and stay duration. The 12h summary uses any ECG in the window. Aligned requires patient, study and timestamp agreement. Measurement flag also requires positive RR and ordered nonnegative QRS endpoints. No waveform quality assessment or model selection is implied. Keep conflicting timestamps out of time-sensitive features until adjudicated.
+
+## Expanded feasibility analysis
+Run from an empty, protected local folder outside Git. Scripts create restricted patient-level files in the working directory. Do not share them. Supply absolute paths. Python 3.11, DuckDB 2.0.1, numpy, pandas, sklearn and XGBoost 3.2.0.
+1. Run audit.py MIMIC_ROOT then lab.py MIMIC_ROOT (expects expanded hosp/labevents.csv/labevents.csv).
+2. Run clock.py DATABASE_PARENT (contains mimic3.1 and ECG CSVs). Exclude time conflicts. Admission association via ED registration or admission until ICU hour 12, closest ECG.
+3. Run labels.py MIMIC_ROOT then check.py. Historical discharge HF coding only. Serum creatinine rise from prior 48h or 7d minima, not full KDIGO. Screen prior renal disease, procedure and CRRT signals, observed low urine volume. Limited monitoring does not prove absence. Labels follow the hospital stay up to landmark +24h. Case ascertainment and negative follow-up differ.
+4. Run model.py and model.py --sensitivity. Exploratory stratified patient OOF only. Bootstrap conditions on predictions. No independent validation.
+5. Pending authorized local WFDB files, embed.py UPSTREAM CHECKPOINT cuda LOCAL_ROOT expects files/ underneath LOCAL_ROOT. Requires wfdb and upstream dependencies. Follow with model.py --founder. Real waveform workflow has not been validated.
